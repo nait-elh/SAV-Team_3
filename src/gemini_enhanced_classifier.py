@@ -1,10 +1,10 @@
 """
-enhanced_classifier.py — Enhanced classification system with image analysis and document reference.
+gemini_enhanced_classifier.py — Enhanced classification system with image analysis and document reference using Gemini.
 
 Workflow:
-1. Analyze images with ImageAnalyzer to get descriptions
+1. Analyze images with Gemini to get descriptions
 2. Load reference documents (PDFs) for context
-3. Pass everything to an enhanced classifier that generates:
+3. Pass everything to Gemini to generate:
    - Classification (4 fields)
    - Response to send to client
    - Confidence scores
@@ -17,13 +17,11 @@ import logging
 import time
 from dataclasses import dataclass
 from pathlib import Path
-
-import boto3
-from botocore.exceptions import ClientError
+from typing import Optional
+import google.genai as genai
 
 from src.data_loader import Claim
 from src.image_loader import Attachment, resolve_attachments
-from src.image_analyzer import ImageAnalyzer
 from src.pdf_loader import load_reference_documents
 
 logger = logging.getLogger(__name__)
@@ -58,19 +56,24 @@ class EnhancedClassificationResult:
 
 
 # ---------------------------------------------------------------------------
-# Enhanced Classifier
+# Enhanced Gemini Classifier
 # ---------------------------------------------------------------------------
 
-class EnhancedSAVClassifier:
-    """Enhanced classifier with image analysis and document reference."""
+class EnhancedGeminiSAVClassifier:
+    """Enhanced classifier with image analysis and document reference using Gemini."""
     
-    def __init__(self, model_id: str, aws_region: str, referentiel_dir: Path) -> None:
-        self.model_id = model_id
-        self.client = boto3.client("bedrock-runtime", region_name=aws_region)
-        self.image_analyzer = ImageAnalyzer(model_id, aws_region)
-        self.reference_documents = load_reference_documents(referentiel_dir)
-        logger.info("EnhancedSAVClassifier initialisé — modèle : %s, région : %s", model_id, aws_region)
-        logger.info("Documents de référence chargés : %d", len(self.reference_documents))
+    def __init__(self, api_key: str, model_name: str = "gemini-2.5-flash", referentiel_dir: Optional[Path] = None) -> None:
+        self.api_key = api_key
+        self.model_name = model_name
+        self.client = genai.Client(api_key=api_key)
+        
+        # Charger les documents de référence si disponible
+        self.reference_documents = {}
+        if referentiel_dir and referentiel_dir.exists():
+            self.reference_documents = load_reference_documents(referentiel_dir)
+            logger.info("Documents de référence chargés : %d", len(self.reference_documents))
+        
+        logger.info("EnhancedGeminiSAVClassifier initialisé — modèle : %s", model_name)
     
     def classify(self, claim: Claim, attachments: list[Attachment]) -> EnhancedClassificationResult:
         """
@@ -86,15 +89,13 @@ class EnhancedSAVClassifier:
             image_attachments = [att for att in attachments if att.mime_type == "image/jpeg"]
             if image_attachments:
                 logger.info("Analyse de %d images pour la réclamation %s", len(image_attachments), claim.id)
-                image_analyses = self.image_analyzer.analyze_images(image_attachments)
-                result.image_descriptions = [analysis.description for analysis in image_analyses 
-                                            if analysis.description and not analysis.error]
+                result.image_descriptions = self._analyze_images(image_attachments)
             
             # Step 2: Prepare reference documents context
             reference_context = self._prepare_reference_context()
             
-            # Step 3: Call enhanced Bedrock API
-            raw_json = self._call_enhanced_bedrock(claim, attachments, result.image_descriptions, reference_context)
+            # Step 3: Call enhanced Gemini API
+            raw_json = self._call_enhanced_gemini(claim, attachments, result.image_descriptions, reference_context)
             
             # Step 4: Parse response
             return self._parse_enhanced_response(claim.id, raw_json, result)
@@ -103,6 +104,43 @@ class EnhancedSAVClassifier:
             logger.error("Erreur lors de l'analyse améliorée pour %s : %s", claim.id, exc)
             result.error = f"Erreur lors de l'analyse améliorée : {exc}"
             return result
+    
+    def _analyze_images(self, attachments: list[Attachment]) -> list[str]:
+        """Analyze images and return descriptions."""
+        descriptions = []
+        
+        for att in attachments:
+            if att.mime_type == "image/jpeg":
+                try:
+                    # Charger l'image
+                    import PIL.Image
+                    import io
+                    img_data = io.BytesIO(att.raw_bytes)
+                    img = PIL.Image.open(img_data)
+                    
+                    # Prompt pour l'analyse d'image
+                    image_prompt = """Analyse cette image de réclamation SAV pour une entreprise de menuiserie industrielle.
+Décris :
+1. Le type de produit visible (fenêtre, porte, portail, clôture, etc.)
+2. Les défauts ou problèmes visibles
+3. L'état général du produit
+4. Tout élément pertinent pour comprendre la réclamation
+
+Sois précis et factuel."""
+                    
+                    # Appeler Gemini avec l'image
+                    response = self.client.models.generate_content(
+                        model=self.model_name,
+                        contents=[image_prompt, img]
+                    )
+                    descriptions.append(response.text)
+                    logger.info("Image analysée : %s", att.filename)
+                    
+                except Exception as exc:
+                    logger.error("Erreur lors de l'analyse de l'image %s : %s", att.filename, exc)
+                    descriptions.append(f"Erreur d'analyse pour {att.filename}")
+        
+        return descriptions
     
     def _prepare_reference_context(self) -> str:
         """Prepare reference documents context for the prompt."""
@@ -117,60 +155,36 @@ class EnhancedSAVClassifier:
         
         return "\n".join(context_parts)
     
-    def _call_enhanced_bedrock(self, claim: Claim, attachments: list[Attachment], 
+    def _call_enhanced_gemini(self, claim: Claim, attachments: list[Attachment], 
                               image_descriptions: list[str], reference_context: str) -> str:
-        """Call Bedrock with enhanced prompt including image analysis and reference documents."""
+        """Call Gemini with enhanced prompt including image analysis and reference documents."""
         
-        # Build content with text, images, and reference context
-        content: list[dict] = []
-        
-        # Add reference context first
-        content.append({
-            "type": "text",
-            "text": reference_context
-        })
-        
-        # Add claim information
-        text_block = (
-            f"RÉCLAMATION CLIENT:\n"
-            f"ID: {claim.id}\n"
-            f"Client: {claim.code_client}\n"
-            f"Type de produit: {claim.type_produit}\n"
-            f"Numéro de commande: {claim.num_commande}\n"
-            f"Repères concernés: {claim.reperes}\n"
-            f"Description du problème: {claim.description}\n"
-            f"Souhait du client: {claim.souhait}\n"
-        )
-        
-        # Add image descriptions if available
-        if image_descriptions:
-            text_block += "\nANALYSE DES IMAGES:\n"
-            for i, desc in enumerate(image_descriptions, 1):
-                text_block += f"Image {i}: {desc}\n"
-        
-        content.append({"type": "text", "text": text_block})
-        
-        # Add actual images (Bedrock can process them)
-        for att in attachments:
-            if att.mime_type == "image/jpeg":
-                content.append({
-                    "type": "image",
-                    "source": {
-                        "type": "base64",
-                        "media_type": att.mime_type,
-                        "data": att.data_b64,
-                    },
-                })
-            elif att.mime_type == "application/pdf":
-                content.append({
-                    "type": "text",
-                    "text": f"[Document PDF joint : {att.filename}]",
-                })
-        
-        # Enhanced system prompt
-        system_prompt = """Tu es un expert SAV en menuiserie industrielle pour Atlantem.
-Tu analyses des réclamations clients avec les images jointes et les documents de référence (garanties).
+        # Construire le prompt complet
+        prompt = f"""{reference_context}
 
+RÉCLAMATION CLIENT:
+ID: {claim.id}
+Client: {claim.code_client}
+Type de produit: {claim.type_produit}
+Numéro de commande: {claim.num_commande}
+Repères concernés: {claim.reperes}
+Description du problème: {claim.description}
+Souhait du client: {claim.souhait}
+
+ANALYSE DES IMAGES:
+"""
+        
+        # Ajouter les descriptions d'images
+        if image_descriptions:
+            for i, desc in enumerate(image_descriptions, 1):
+                prompt += f"Image {i}: {desc}\n"
+        else:
+            prompt += "Aucune image analysée.\n"
+        
+        # Ajouter le prompt système
+        prompt += """
+INSTRUCTIONS:
+Tu es un expert SAV en menuiserie industrielle pour Atlantem.
 Tu dois fournir:
 1. Une classification selon 4 critères (utilise les valeurs autorisées)
 2. Une réponse à envoyer au client (professionnelle, claire, basée sur les garanties)
@@ -206,31 +220,27 @@ Pour la réponse client:
 - Indique les prochaines étapes
 """
         
-        body = {
-            "anthropic_version": "bedrock-2023-05-31",
-            "max_tokens": 2048,
-            "system": system_prompt,
-            "messages": [{"role": "user", "content": content}],
-        }
+        # Préparer le contenu avec images si disponibles
+        contents = [prompt]
+        for att in attachments:
+            if att.mime_type == "image/jpeg":
+                import PIL.Image
+                import io
+                img_data = io.BytesIO(att.raw_bytes)
+                img = PIL.Image.open(img_data)
+                contents.append(img)
         
-        try:
-            response = self.client.invoke_model(
-                modelId=self.model_id,
-                body=json.dumps(body),
-                contentType="application/json",
-                accept="application/json",
-            )
-            
-            response_body = json.loads(response["body"].read())
-            return response_body["content"][0]["text"]
-            
-        except ClientError as exc:
-            logger.error("Erreur Bedrock pour %s : %s", claim.id, exc)
-            raise
+        # Appeler Gemini
+        response = self.client.models.generate_content(
+            model=self.model_name,
+            contents=contents
+        )
+        
+        return response.text
     
     def _parse_enhanced_response(self, claim_id: str, raw: str, 
                                  result: EnhancedClassificationResult) -> EnhancedClassificationResult:
-        """Parse the enhanced JSON response from Bedrock."""
+        """Parse the enhanced JSON response from Gemini."""
         
         # Clean the response
         cleaned = raw.strip()

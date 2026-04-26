@@ -105,20 +105,24 @@ def load_all_claims() -> list:
 # Initialisation du classifier (une seule instance)
 # ---------------------------------------------------------------------------
 
-@st.cache_resource(show_spinner="Initialisation du modèle IA…")
+@st.cache_resource(show_spinner="Initialisation du modèle Gemini…")
 def get_classifier():
-    from src.classifier import SAVClassifier
-    model_id   = os.environ.get("MODEL_ID", "us.anthropic.claude-sonnet-4-6")
-    aws_region = os.environ.get("AWS_REGION", "eu-west-1")
-    return SAVClassifier(model_id=model_id, aws_region=aws_region)
+    from src.gemini_classifier import GeminiSAVClassifier
+    api_key = os.environ.get("GEMINI_API_KEY", "")
+    model_name = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+    if not api_key:
+        raise ValueError("GEMINI_API_KEY non configuré dans .env")
+    return GeminiSAVClassifier(api_key=api_key, model_name=model_name)
 
-@st.cache_resource(show_spinner="Initialisation du modèle IA amélioré…")
+@st.cache_resource(show_spinner="Initialisation du modèle Gemini amélioré…")
 def get_enhanced_classifier():
-    from src.enhanced_classifier import EnhancedSAVClassifier
-    model_id   = os.environ.get("MODEL_ID", "us.anthropic.claude-sonnet-4-6")
-    aws_region = os.environ.get("AWS_REGION", "eu-west-1")
+    from src.gemini_enhanced_classifier import EnhancedGeminiSAVClassifier
+    api_key = os.environ.get("GEMINI_API_KEY", "")
+    model_name = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+    if not api_key:
+        raise ValueError("GEMINI_API_KEY non configuré dans .env")
     referentiel_dir = DATA_DIR / "referentiel"
-    return EnhancedSAVClassifier(model_id=model_id, aws_region=aws_region, referentiel_dir=referentiel_dir)
+    return EnhancedGeminiSAVClassifier(api_key=api_key, model_name=model_name, referentiel_dir=referentiel_dir)
 
 
 # ---------------------------------------------------------------------------
@@ -250,8 +254,8 @@ with st.sidebar:
     claim = options[selected_label]
 
     st.divider()
-    st.caption(f"Modèle : `{os.environ.get('MODEL_ID', 'us.anthropic.claude-sonnet-4-6')}`")
-    st.caption(f"Région : `{os.environ.get('AWS_REGION', 'eu-west-1')}`")
+    st.caption(f"Modèle : `{os.environ.get('GEMINI_MODEL', 'gemini-2.5-flash')}`")
+    st.caption(f"API : Google Gemini")
 
 
 # ---------------------------------------------------------------------------
@@ -403,7 +407,7 @@ with col_right:
 
     if enhanced_result is not None:
         if enhanced_result.error:
-            st.error(f"❌ Erreur Bedrock : {enhanced_result.error}")
+            st.error(f"❌ Erreur Gemini : {enhanced_result.error}")
         else:
             st.success("✅ Analyse améliorée terminée avec succès")
             st.divider()
@@ -466,7 +470,7 @@ with col_right:
 
     elif result is not None:
         if result.error:
-            st.error(f"❌ Erreur Bedrock : {result.error}")
+            st.error(f"❌ Erreur Gemini : {result.error}")
         else:
             st.success("✅ Analyse standard terminée avec succès")
             st.divider()

@@ -1,12 +1,12 @@
 # Atlantem SAV Classifier v2
 
-Système d'analyse IA pour les réclamations SAV de menuiserie industrielle.
+Système d'analyse IA pour les réclamations SAV de menuiserie industrielle utilisant Google Gemini API (gratuite).
 
 ## 🚀 Fonctionnalités principales
 
 ### Workflow amélioré
 1. **Sélection de réclamation** → Choix par ID client
-2. **Analyse d'images** → Description automatique des images jointes
+2. **Analyse d'images** → Description automatique des images jointes via Gemini Vision
 3. **Référence aux documents** → Utilisation des garanties PDF
 4. **Classification IA** → 4 champs avec scores de confiance
 5. **Réponse client** → Texte prêt à envoyer
@@ -19,24 +19,22 @@ Système d'analyse IA pour les réclamations SAV de menuiserie industrielle.
 
 ### Prérequis
 - Python 3.13+
-- AWS Bedrock accès (Claude Sonnet 4-6)
-- Variables d'environnement AWS configurées
+- Clé API Google Gemini (gratuite)
+- Variables d'environnement configurées
 
 ### Configuration
 ```bash
 # Copier le fichier d'environnement
 cp .env.example .env
 
-# Éditer .env avec vos credentials AWS
-MODEL_ID=us.anthropic.claude-sonnet-4-6
-AWS_REGION=eu-west-1
-AWS_ACCESS_KEY_ID=votre_access_key
-AWS_SECRET_ACCESS_KEY=votre_secret_key
+# Éditer .env avec votre clé API Gemini
+GEMINI_API_KEY=votre_clé_api_gemini_ici
+GEMINI_MODEL=gemini-1.5-flash  # Modèle gratuit
 ```
 
 ### Installation des dépendances
 ```bash
-pip install -e .
+pip install -r requirements.txt
 ```
 
 ## 🖥️ Utilisation
@@ -58,7 +56,7 @@ streamlit run app.py
 
 ### Test du workflow
 ```bash
-python test_enhanced_workflow.py
+python test_gemini.py
 ```
 
 ## 🏗️ Structure du projet
@@ -66,10 +64,9 @@ python test_enhanced_workflow.py
 ```
 atlantem-sav-classifier-v2/
 ├── app.py                    # Interface Streamlit
-├── main.py                   # Pipeline batch
 ├── src/
-│   ├── classifier.py         # Classifieur standard
-│   ├── enhanced_classifier.py # Classifieur amélioré
+│   ├── gemini_classifier.py         # Classifieur standard Gemini
+│   ├── gemini_enhanced_classifier.py # Classifieur amélioré Gemini
 │   ├── image_analyzer.py     # Analyse d'images
 │   ├── pdf_loader.py         # Chargement PDF
 │   ├── data_loader.py        # Chargement données
@@ -87,15 +84,15 @@ atlantem-sav-classifier-v2/
 
 ## 🔧 Composants techniques
 
-### EnhancedSAVClassifier
+### EnhancedGeminiSAVClassifier
 Orchestre le workflow complet:
-- Analyse d'images via `ImageAnalyzer`
+- Analyse d'images via Gemini Vision
 - Chargement des documents via `pdf_loader`
-- Classification via AWS Bedrock
+- Classification via Google Gemini API
 - Génération de réponse client
 
 ### ImageAnalyzer
-Utilise AWS Bedrock pour:
+Utilise Gemini Vision pour:
 - Décrire les images de réclamations
 - Identifier les défauts visuels
 - Analyser l'état des produits

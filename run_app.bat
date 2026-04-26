@@ -1,14 +1,15 @@
 @echo off
-echo Lancement de l'application Atlantem SAV Classifier v2...
+echo Lancement de l'application Atlantem SAV Classifier v2 avec Gemini...
 echo.
 
 REM Vérifier si .env existe
 if not exist ".env" (
     echo Fichier .env non trouvé!
-    echo Copiez .env.example vers .env et configurez vos credentials AWS.
+    echo Copiez .env.example vers .env et configurez votre clé API Gemini.
     copy .env.example .env
     echo.
-    echo Veuillez configurer .env avec vos credentials AWS.
+    echo Veuillez configurer .env avec votre clé API Gemini.
+    echo Obtenez une clé gratuite sur: https://makersuite.google.com/app/apikey
     pause
     exit /b 1
 )
@@ -20,6 +21,6 @@ pip install -r requirements.txt
 REM Lancer l'application Streamlit
 echo.
 echo Lancement de l'interface Streamlit...
-streamlit run app.py
+python -m streamlit run app.py
 
 pause

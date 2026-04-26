@@ -1,10 +1,7 @@
 """
-classifier.py — Classification des réclamations SAV via AWS Bedrock (Claude claude-sonnet-4-6).
+gemini_classifier.py — Classification des réclamations SAV via Google Gemini API.
 
-Utilise boto3 directement (invoke_model) pour envoyer description + images en base64
-et obtenir les 4 champs de classification en JSON.
-
-Retry exponentiel : 3 tentatives, délai 2^n secondes.
+Utilise l'API Gemini (gratuite) pour classifier les réclamations.
 """
 
 from __future__ import annotations
@@ -13,9 +10,8 @@ import json
 import logging
 import time
 from dataclasses import dataclass
-
-import boto3
-from botocore.exceptions import ClientError
+from typing import Optional
+import google.genai as genai
 
 from src.data_loader import Claim
 from src.image_loader import Attachment
@@ -94,16 +90,17 @@ Choisis toujours la valeur la plus probable parmi les valeurs autorisées.
 
 
 # ---------------------------------------------------------------------------
-# Classifier
+# Classifier Gemini
 # ---------------------------------------------------------------------------
 
-class SAVClassifier:
-    """Classifie les réclamations SAV via AWS Bedrock (Claude claude-sonnet-4-6)."""
+class GeminiSAVClassifier:
+    """Classifie les réclamations SAV via Google Gemini API."""
 
-    def __init__(self, model_id: str, aws_region: str) -> None:
-        self.model_id = model_id
-        self.client = boto3.client("bedrock-runtime", region_name=aws_region)
-        logger.info("SAVClassifier initialisé — modèle : %s, région : %s", model_id, aws_region)
+    def __init__(self, api_key: str, model_name: str = "gemini-2.5-flash") -> None:
+        self.api_key = api_key
+        self.model_name = model_name
+        self.client = genai.Client(api_key=api_key)
+        logger.info("GeminiSAVClassifier initialisé — modèle : %s", model_name)
 
     def classify(self, claim: Claim, attachments: list[Attachment]) -> ClassificationResult:
         """
@@ -113,9 +110,9 @@ class SAVClassifier:
         """
         for attempt in range(1, MAX_RETRIES + 1):
             try:
-                raw_json = self._call_bedrock(claim, attachments)
+                raw_json = self._call_gemini(claim, attachments)
                 return self._parse_response(claim.id, raw_json)
-            except (ClientError, Exception) as exc:
+            except Exception as exc:
                 if attempt < MAX_RETRIES:
                     delay = RETRY_BASE_DELAY ** attempt
                     logger.warning(
@@ -129,64 +126,52 @@ class SAVClassifier:
                     )
                     return ClassificationResult(
                         claim_id=claim.id,
-                        error=f"Erreur Bedrock après {MAX_RETRIES} tentatives : {exc}",
+                        error=f"Erreur Gemini après {MAX_RETRIES} tentatives : {exc}",
                     )
 
         # Ne devrait jamais être atteint
         return ClassificationResult(claim_id=claim.id, error="Erreur inattendue")
 
-    def _call_bedrock(self, claim: Claim, attachments: list[Attachment]) -> str:
-        """Construit le message et appelle l'API Bedrock."""
-        content: list[dict] = []
-
+    def _call_gemini(self, claim: Claim, attachments: list[Attachment]) -> str:
+        """Construit le message et appelle l'API Gemini."""
+        
         # Texte de la réclamation
         text_block = (
-            f"Type de produit : {claim.type_produit}\n"
-            f"Description : {claim.description}\n"
-            f"Souhait client : {claim.souhait}\n"
+            f"RÉCLAMATION:\n"
+            f"ID: {claim.id}\n"
+            f"Type de produit: {claim.type_produit}\n"
+            f"Description: {claim.description}\n"
+            f"Souhait client: {claim.souhait}\n"
         )
         if claim.reperes:
-            text_block += f"Repères concernés : {claim.reperes}\n"
-
-        content.append({"type": "text", "text": text_block})
-
-        # Pièces jointes (images uniquement — Bedrock ne supporte pas les PDF inline)
+            text_block += f"Repères concernés: {claim.reperes}\n"
+        
+        # Ajouter le prompt système
+        full_prompt = SYSTEM_PROMPT + "\n\n" + text_block
+        
+        # Préparer le contenu pour Gemini
+        contents = [full_prompt]
+        
+        # Ajouter les images si disponibles
         for att in attachments:
             if att.mime_type == "image/jpeg":
-                content.append({
-                    "type": "image",
-                    "source": {
-                        "type": "base64",
-                        "media_type": att.mime_type,
-                        "data": att.data_b64,
-                    },
-                })
-            elif att.mime_type == "application/pdf":
-                # Pour les PDF, on ajoute une note textuelle
-                content.append({
-                    "type": "text",
-                    "text": f"[Document PDF joint : {att.filename}]",
-                })
-
-        body = {
-            "anthropic_version": "bedrock-2023-05-31",
-            "max_tokens": 512,
-            "system": SYSTEM_PROMPT,
-            "messages": [{"role": "user", "content": content}],
-        }
-
-        response = self.client.invoke_model(
-            modelId=self.model_id,
-            body=json.dumps(body),
-            contentType="application/json",
-            accept="application/json",
+                # Pour Gemini, nous devons créer un objet image
+                import PIL.Image
+                import io
+                img_data = io.BytesIO(att.raw_bytes)
+                img = PIL.Image.open(img_data)
+                contents.append(img)
+        
+        # Appeler Gemini
+        response = self.client.models.generate_content(
+            model=self.model_name,
+            contents=contents
         )
-
-        response_body = json.loads(response["body"].read())
-        return response_body["content"][0]["text"]
+        
+        return response.text
 
     def _parse_response(self, claim_id: str, raw: str) -> ClassificationResult:
-        """Parse la réponse JSON de Claude et valide les valeurs.
+        """Parse la réponse JSON de Gemini et valide les valeurs.
 
         Gère les deux formats possibles :
           - Format plat  : {"type_litige": "Fonctionnement", ...}
